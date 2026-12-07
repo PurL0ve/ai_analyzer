@@ -31,6 +31,16 @@ class AnalyzeRequest(BaseModel):
   user_skills: list[str]
   required_skills: list[str] 
 
+
+class PositionRequirements(BaseModel):
+   position: str
+   required_skills: list[str]
+
+class CompareRequest(BaseModel):
+   user_skills: list[str]
+   positions: list[PositionRequirements]
+
+
 # 分析JD请求模型
 class AnalyzeJDRequest(BaseModel):
    jd:str
@@ -217,3 +227,51 @@ def extract_jd_sections_route(
    )
 
 
+@app.post(
+   "/compare",
+   response_model = ResponseModel
+)
+def compare_positions(
+   request:CompareRequest
+   ):
+   if not any(skill.strip() for skill in request.user_skills):
+      raise HTTPException(
+         status_code = 400,
+         detail = "我的技能不能为空"
+      )
+
+   if len(request.positions) != 2:
+      raise HTTPException(
+         status_code = 400,
+         detail = "必须提供两个岗位进行比较"
+      )
+
+   results = []
+   
+   for position in request.positions:
+      if position.position.strip() == "":
+         raise HTTPException(
+            status_code = 400,
+            detail = "岗位名称不能为空"
+         )
+      if not any(skill.strip() for skill in position.required_skills):
+         raise HTTPException(
+            status_code = 400,
+            detail = "所需技能不能为空"
+         )
+
+      result = analyzer.analyze(
+            request.user_skills,
+            position.required_skills
+         )
+      results.append({
+         "position": position.position,
+         "matched": result["matched"],
+         "missing": result["missing"],
+         "rate": result["rate"]
+      })
+   return ResponseModel(
+      code = 200,
+      message = "success",
+      data = results
+   )
