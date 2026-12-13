@@ -170,12 +170,21 @@ def analyze_jd(
          status_code = 400,
          detail = "岗位名称不能为空"
       )
-   required_skills = jd_extractor.extract_required_skills(request.jd)
-   if required_skills is None:
+   
+   sections = jd_extractor.extract_jd_sections(request.jd)
+   if sections is None:
       raise HTTPException(
          status_code = 502,
          detail = "JD技能提取失败"
       )
+   required_skills = sections["required_skills"]
+
+   if required_skills == []:
+      raise HTTPException(
+         status_code = 400,
+         detail = "未提取到技能，请手填岗位要求后点『开始分析』"
+      )
+   
    result = analyzer.analyze(request.user_skills,required_skills)
 
    history = AnalysisHistory(

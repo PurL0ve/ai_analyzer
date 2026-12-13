@@ -35,5 +35,6 @@ def analyze(user_skills,required_skills):
     "matched": matched,
     "missing": missing,
     "rate": rate,
+    "required_skills": required_skills,
   }
 

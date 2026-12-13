@@ -43,7 +43,8 @@ sql/init.sql
 - `evaluate_jd_prompt.py`：离线提示词评估与技能差集对照工具。当前直接运行的入口使用已保存的列表，比较后写入、读回 `jd_comparison.json`；真实模型调用示例保持注释。文件中的 `evaluate_prompt` 只有被主动调用才请求模型；主入口保护避免导入时自动执行底部比较和文件读写。
 - `check_jd_failure.py`：使用临时替换和TestClient验证提取失败分支，不是后端启动入口。当前JD请求新增必填 `position`，旧验证脚本若仍缺该字段，需要先核对更新，不能直接沿用旧回执。
 - `practice_save_failure.py`：手动分析保存失败的模拟练习，不替代JD接口本轮保存失败的证据。
-- `test_db.py`：数据库增改删验证脚本，含真实提交操作，不作为普通查询或日常启动入口。
+- `check_analyze_jd_empty.py`：用 TestClient、固定三组提取结果与内存 SQLite 检查 HTTP 状态、评分和历史增量。验收时如意外进入真实模型客户端会报错。
+- `test_db.py`：在进程内的 SQLite 内存库验证历史记录增改删，删除的是脚本自己创建的测试记录。
 - `practice_json_count.py`、`practice_transaction.py`、`practice_llm.py`：历史学习练习。事务练习使用内存SQLite；旧LLM练习含顶层真实请求，不运行或导入它来做普通检查。
 
 正常业务请求从 `main.py` 进入，调用 `analyzer.py`、`jd_extractor.py` 及数据库相关模块；不需要运行上述练习才能使用网页。
@@ -117,6 +118,8 @@ cd D:\ai_analyzer
 
 日常使用只需启动相关服务，无需每次手动设置 `DATABASE_URL`。保持后端终端运行；停止服务时按 `Ctrl+C`。
 
+默认 API 地址是 `http://127.0.0.1:8000`。FastAPI 的 CORS 目前允许浏览器页面来源 `http://localhost:5173`。前端使用 `VITE_API_BASE_URL` 切换 API 端口时，若页面地址保持不变，CORS 来源也保持不变。
+
 看到 `Application startup complete` 仅说明后端启动完成。再通过前端点击“加载历史”，或访问 `http://127.0.0.1:8000/history`，确认实际数据库查询正常。
 
 用户已反馈：在新终端清除临时 `DATABASE_URL` 后，通过本机 `.env` 启动并查询历史正常。此前缺少配置时的明确报错也有运行证据，但发生于尚未引入自动读取文件的阶段；不将其冒充为当前版本移除全部配置后的重新测试。这些记录不等于已经完成全新环境安装与数据库初始化的完整复现。
@@ -164,7 +167,8 @@ cd D:\ai_analyzer
     "missing":[
       "vue"
     ],
-    "rate":0.6666666666666666
+    "rate":0.6666666666666666,
+    "required_skills":["python","react","vue"]
   }
 }
 ```
@@ -200,13 +204,13 @@ DEEPSEEK_API_KEY=<在本机填写有效密钥>
 
 `jd_extractor.py` 在函数内初始化客户端，导入模块不会主动发送模型请求。当前 `__main__` 是本地JSON解析与规则匹配样例。旧 `practice_llm.py` 是历史练习，包含顶层真实请求，不作为日常启动入口，也不要为导入检查而运行或导入它。
 
-### 三段式 JD 解析与匹配（本地验证）
+### 三段式 JD 解析与匹配
 
 `jd_extractor.py` 提供三个可直接调用的函数，用于验证岗位职责、必需技能和加分技能的数据流。
 
 - `parse_jd_sections(content)` 解析 JSON 文本。成功时返回包含 `responsibilities`、`required_skills` 和 `preferred_skills` 的字典，每个字段都是字符串列表。空列表合法。缺少字段、类型不符、条目仅含空白或 JSON 格式错误时返回 `None`。
 - `extract_jd_sections_from_response(response)` 读取 `response.choices[0].message.content`，将正文传给三段式解析器。
-- `analyze_jd_response(response, user_skills)` 在解析成功后只将必需技能传给现有匹配器。结果的 `sections` 保留三组内容，`analysis` 保存 `matched`、`missing` 和 `rate`。解析失败时返回 `None`。
+- `analyze_jd_response(response, user_skills)` 在解析成功后只将必需技能传给现有匹配器。结果的 `sections` 保留三组内容，`analysis` 包含 `matched`、`missing`、`rate` 和实际参评的 `required_skills`。解析失败时返回 `None`。
 
 在后端项目目录使用 PowerShell 复现固定响应对照。示例只调用本地函数，无需启动 FastAPI 或配置模型和数据库。
 
@@ -233,7 +237,7 @@ for preferred in ["Docker", "Linux"]:
 
 两组的 `matched` 均为 `['python']`，`missing` 为 `[]`，`rate` 为 `1.0`。职责均为 `['Maintain API']`，加分项分别为 `['Docker']` 和 `['Linux']`。本地解析也已覆盖合法空列表、缺字段、字段值类型错误、空职责条目及非法 JSON。固定响应提取另验证了错误正文返回 `None`。
 
-这条三段式链路目前通过本地函数调用使用。现有 `/extract-jd` 仍返回 `data.required_skills` 单一列表，`/analyze-jd` 仍返回匹配结果。真实模型的三段式输出、HTTP 接口接线和 React 分组展示待接入验证。
+`POST /extract-jd-sections` 和 `POST /analyze-jd` 共用三组提取函数。`/extract-jd` 仍提供单组提取入口。
 
 ### POST /extract-jd
 
@@ -264,9 +268,13 @@ for preferred in ["Docker", "Linux"]:
 - 缺少 `jd` 或字段类型未通过请求模型时，由 FastAPI 返回 HTTP 422。
 - 提取结果为 `None` 时返回 HTTP 502，提示“JD技能提取失败”。
 
+### POST /extract-jd-sections
+
+接收 `jd`，通过 `data` 返回 `responsibilities`、`required_skills` 和 `preferred_skills`。空白 JD 返回 400，提取结果为 `None` 时返回 502。此接口用于预览，不评分或写入历史。
+
 ### POST /analyze-jd
 
-输入岗位名称、JD原文和本人技能，提取岗位要求后计算匹配结果，并提交一条 `analysis_history` 记录。`position`、`jd`、`user_skills` 均为请求字段，不需要手填 `required_skills`。
+输入岗位名称、JD 原文和本人技能。后端提取三组内容，只将必需技能交给匹配器。成功响应包含去重、清洗后实际参评的 `data.required_skills`，并保存一条 `analysis_history` 记录。请求字段为 `position`、`jd`、`user_skills`。
 
 请求示例（当前请求结构）：
 
@@ -287,7 +295,8 @@ for preferred in ["Docker", "Linux"]:
   "data": {
     "matched": ["python", "mysql"],
     "missing": ["fastapi"],
-    "rate": 0.6666666666666666
+    "rate": 0.6666666666666666,
+    "required_skills": ["python", "fastapi", "mysql"]
   }
 }
 ```
@@ -311,6 +320,8 @@ for preferred in ["Docker", "Linux"]:
 ```
 
 - 提取函数返回 `None`：返回HTTP502及 `JD技能提取失败`。提示暂不区分超时和无效回复；2026-10-23旧版接口已有临时替换为None的隔离验证；2026-10-24补充本地实际SDK超时被业务函数捕获并返回None的验证。两者为不同运行，实际SDK超时经过接口返回502的同次联合路径及运行中服务器/网页真实502仍未验收。
+- 必需技能为空（例如只有加分项）：返回 HTTP 400，`detail` 为 `未提取到技能，请手填岗位要求后点『开始分析』`，历史新增 0 条。
+- 有有效必需项但零匹配：返回 HTTP 200，`data.rate` 为 `0.0`，保存一条历史。
 - 添加或提交记录时捕获 `SQLAlchemyError`：调用 `db.rollback()`，返回HTTP500及 `数据库保存失败`。本轮仅用Mock提交异常验证回滚方法被调用及500响应，未制造真实数据库故障。
 - 缺少请求字段或类型不符合请求模型：由FastAPI进行请求校验。不要把说明或接口示例当作已经完成全部边界验证。
 
@@ -372,12 +383,18 @@ for preferred in ["Docker", "Linux"]:
 - 维护者写改双岗位请求模型、路由、输入校验和逐岗结果汇总，并用 Swagger 实测正常 200、岗位要求为空 400。AI 助手解释 `positions` 的列表结构，静态核对字段、循环缩进和岗位名随结果返回的方式。
 - 浏览器联调由维护者操作。Network 显示正常 `POST /compare` 200，正常响应和页面的 100.0%、50.0% / 缺 `redis` 一致。B 岗位要求留空由 React 拦截，提示「请填写岗位要求」并清空旧结果，Network 新增请求数为零。
 
+### 2026-12-13 验证与贡献
+
+- 维护者修改一键 JD 的三组提取接线和空必需项拦截，并让匹配器返回实际参评清单。AI 助手核对实现并直接提供固定响应验收代码，维护者亲自执行并提供回执。
+- `check_analyze_jd_empty.py` 四组回执通过：提取失败为 502／新增 0 条；只有加分项为 400／新增 0 条；有 Python 必需项但本人只有 Go 为 200／0%／新增 1 条；重复 Python 必需项与 Redis 加分项为 200／100%／参评清单为 `["python"]`／新增 1 条。以上使用模拟提取和内存库。
+- 本地运行固定响应回归的命令为 `.\.venv\Scripts\python.exe check_analyze_jd_empty.py`。数据库增改删练习 `test_db.py` 已静态核对为内存 SQLite，运行回执待补。
+
 ## 已知限制与待完善
 
 - JD 与手动分析共用历史表，旧记录保留未知来源。历史记录保存每次匹配使用的技能及来源。页面维护原始提取清单与增删对照，并在手动匹配结果卡中显示本次提交的岗位要求。历史表保存实际用于匹配的技能及分析来源。历史查询目前一次返回全部记录，顺序未指定。
 - 当前版本已有一次“浏览器→真实模型提取→数据库保存→历史展示”成功样例；该样例不替代完整回归、独立实现或全部异常路径验收。来源字段另用手动分析与固定提取JD样例验证，未为来源标记再次调用真实模型。
 - 本地实际SDK超时转换与业务捕获已有验证；外部DeepSeek服务超时、实际SDK超时到HTTP502的同次联合路径、其他连接/HTTP错误及完整边界回归仍未全面验证或处理。30秒/零重试配置仅静态核对，未据此重跑外部请求或验证整体接口耗时上限。
-- 结构校验只检查数据格式。提取是否符合 JD 原文仍需用标注样本核对。现有网页流程基于单一技能列表按清洗后的名称匹配，空列表的 `rate` 为 `0`。三段式的必需项匹配见本地验证示例。
+- 提取内容是否忠于 JD 原文仍需用标注样本核对。当前提取路径对限流、上游 5xx 和空 `choices` 缺少专项处理与回归验收。
 - 离线评估保留小样本。维护者运行差集对照与 JSON 保存、读回；AI 助手讲解集合转换及差集并提供函数接口提示。提示词改进、整体效果、调用成本和准确率仍待更多证据。
 - 尚未完成全新环境安装、初始化和运行的完整复现，以及公开部署或多用户认证/数据隔离验收。
 - 当前个人技能及按技能证据由前端保存在本浏览器。服务端个人档案持久化、RAG 和工具执行型 Agent 仍是后续功能。
