@@ -22,9 +22,18 @@ def analyze(user_skills,required_skills):
   user_skills = clean_skills(user_skills)
   required_skills = clean_skills(required_skills)
 
+  matched_options = {}
   for skill in required_skills:
-    if skill in user_skills:
+    hit_options = []
+    is_match = False
+    options = skill.split(" 或 ")
+    for option in options:
+      if option in user_skills:
+        hit_options.append(option)
+    is_match = bool(hit_options)
+    if is_match:
       matched.append(skill)
+      matched_options[skill] = hit_options
     else:
       missing.append(skill)
   if len(required_skills) > 0:
@@ -36,5 +45,6 @@ def analyze(user_skills,required_skills):
     "missing": missing,
     "rate": rate,
     "required_skills": required_skills,
+    "matched_options": matched_options,
   }
 

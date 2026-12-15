@@ -277,7 +277,8 @@ def compare_positions(
          "position": position.position,
          "matched": result["matched"],
          "missing": result["missing"],
-         "rate": result["rate"]
+         "rate": result["rate"],
+         "matched_options": result["matched_options"],
       })
    return ResponseModel(
       code = 200,
