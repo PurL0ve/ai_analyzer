@@ -1,3 +1,5 @@
+import re
+
 def clean_skills(skills):
     cleaned = []
 
@@ -26,8 +28,12 @@ def analyze(user_skills,required_skills):
   for skill in required_skills:
     hit_options = []
     is_match = False
-    options = skill.split(" 或 ")
+    options = re.split(
+      r"\s+或\s+|(?<=[A-Za-z0-9+#])\s*或\s*(?=[A-Za-z0-9.])",
+      skill,
+    )
     for option in options:
+      option = option.strip()
       if option in user_skills:
         hit_options.append(option)
     is_match = bool(hit_options)

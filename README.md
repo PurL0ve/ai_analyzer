@@ -189,7 +189,7 @@ cd D:\ai_analyzer
 
 实测成功返回 HTTP 200，响应 `data` 是数组，各项包含 `position`、`matched`、`missing`、`rate` 和 `matched_options`。样例中 A 的 `rate` 为 `1.0`、`missing` 为空；B 的 `rate` 为 `0.5`，缺 `redis`。岗位要求留空时 Swagger 实测返回 HTTP 400，`detail` 为「所需技能不能为空」；浏览器发出空岗位名时，实际返回 HTTP 400，`detail` 为「岗位名称不能为空」。
 
-任选要求用两侧带空格的「或」连接。例如，用户只有 `Python` 时，`Python 或 Go 或 Java` 按完整要求记入 `matched`，仍只计一条。响应中的 `matched_options` 形如 `{"python 或 go 或 java": ["python"]}`，列出实际命中的规范化技能，供前端查证据。未命中的要求保留在 `missing` 中。
+任选要求使用「或」连接。两侧有空格时支持中文或英文技能，英文技术名也可省略空格，例如 Python或Go、C#或.NET。逻辑或运算这类没有空格的中文技能名保留为一项。用户只有 Python 时，Python或Go 按完整要求记入 `matched`，且只计一条；`matched_options` 为 `{"python或go": ["python"]}`，供前端回查实际命中的证据。
 
 ### 岗位卡、比较快照与服务端历史
 
@@ -199,7 +199,7 @@ MySQL 的 `analysis_history` 保存手动分析与一键 JD 分析的记录，�
 
 ## JD技能提取与匹配
 
-`jd_extractor.py` 的 `extract_required_skills(jd)` 调用模型提取技能。`parse_required_skills(content)` 校验 JSON 顶层对象及 `skills` 字符串列表。空列表 `[]` 是合法结果。列表中任一技能去掉首尾空白后为空时，整个响应按提取失败处理。规则匹配由分析接口调用 `analyzer.analyze` 执行，匹配率由清洗后的技能名称计算。
+JD 接口通过 `jd_extractor.py` 的 `extract_jd_sections(jd)` 提取职责、必需技能和加分项。解析器校验三个字段均为字符串列表，各组允许为空。分析接口调用 `analyzer.analyze`，对清洗后的必需技能做规则匹配。原来的单组提取函数仍保留。
 
 ### 模型配置
 
@@ -250,7 +250,7 @@ for preferred in ["Docker", "Linux"]:
 
 ### POST /extract-jd
 
-只接收字符串 `jd`，使用同一套模型配置、提取函数及响应校验。成功时通过 `data.required_skills` 返回技能列表，供前端填入岗位要求并由用户确认或编辑。页面根据原始清单与当前输入计算新增和移除项，有实际变化时可在前端恢复原清单。用户确认后另行提交 `POST /analyze` 完成规则匹配，历史记录使用确认后的 `required_skills`，保存来源为 `manual`。
+只接收字符串 `jd`。后端复用三组 JD 提取和校验，成功时通过 `data.required_skills` 返回必需项。前端展示原始提取清单并允许增删或恢复，用户确认后可另行提交 `POST /analyze`，按确认的岗位要求匹配并以 `manual` 来源保存历史。
 
 请求示例
 
@@ -276,7 +276,7 @@ for preferred in ["Docker", "Linux"]:
 - `jd` 只包含空白时返回 HTTP 400，提示“JD不能为空”。
 - 缺少 `jd` 或字段类型未通过请求模型时，由 FastAPI 返回 HTTP 422。
 - 提取结果为 `None` 时返回 HTTP 502，提示“JD技能提取失败”。
-- 单组提取结果需要对照 JD 原文确认。12 月 15 日的样例把必需 Python 和加分 Redis 都返回在 `required_skills`；三组预览和一键分析则按各自的必需项处理。
+- 职责和加分项保留在三组预览响应中。必需项仍需对照 JD 原文确认。
 
 ### POST /extract-jd-sections
 
@@ -408,6 +408,11 @@ for preferred in ["Docker", "Linux"]:
 ### 2026-12-17 前后端联调记录
 
 - 维护者在浏览器用同一份真实档案对照两份真实 JD，页面显示 A 为 16.7%、B 为 20.0%。确认一项 A 岗缺失后保存快照，同一浏览器刷新后能回查原 ID、两份原文与来源、参评要求、档案版本及该缺口。此实测覆盖前端本地读取链路，比较和分析历史接口沿用上述契约。AI 助手核对截图、前端保存逻辑与后端路由。
+
+### 2026-12-18 验证与贡献
+
+- 维护者修改任选项的分隔和候选清理，并在浏览器实测 `Python或Go`。请求技能仅为 Python，测试岗 A 返回 100%，实际命中候选为 `python`。AI 助手提供正则示例、分步讲解和静态核对。
+- AI 助手使用 FastAPI `TestClient` 复验比较接口，覆盖单空格、多空格、无空格、单侧空格、中文整项、零匹配和两候选命中仍按单项计分。固定模型响应验证 `/extract-jd` 的必需项输出、合法空列表、空白 JD 的 400 和提取失败的 502，三组预览仍返回三组。现有一键分析脚本用 SQLite 内存库复验 4 组，均通过。
 
 ## 已知限制与待完善
 

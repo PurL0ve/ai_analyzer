@@ -56,25 +56,20 @@ class ExtractJDRequest(BaseModel):
       "/extract-jd",
       response_model = ResponseModel
       )
-def extract_jd(request:ExtractJDRequest):
-   jd = request.jd
-   if jd.strip() == "":
-      raise HTTPException(
-         status_code = 400,
-         detail = "JD不能为空"
-      )
-   required_skills = jd_extractor.extract_required_skills(jd)
+def extract_jd(request: ExtractJDRequest):
+    jd = request.jd
+    if not jd.strip():
+        raise HTTPException(status_code=400, detail="JD不能为空")
 
-   if required_skills is None:
-      raise HTTPException(
-         status_code=502,
-         detail="JD技能提取失败"
-      )
-   return ResponseModel(
-      code = 200,
-      message = "success",
-      data = {"required_skills":required_skills}
-   )
+    sections = jd_extractor.extract_jd_sections(jd)
+    if sections is None:
+        raise HTTPException(status_code=502, detail="JD技能提取失败")
+
+    return ResponseModel(
+        code=200,
+        message="success",
+        data={"required_skills": sections["required_skills"]},
+    )
 
 # 分析简历接口
 @app.post(
