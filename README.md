@@ -193,9 +193,9 @@ cd D:\ai_analyzer
 
 ### 岗位卡、比较快照与服务端历史
 
-`POST /compare` 接收本人技能，以及两个岗位各自的名称和参评要求。前端在该次请求成功后关联 A/B 的 JD 原文、招聘来源及所选档案，并在用户保存时把比较结果和缺口确认状态一并写入浏览器的 `localStorage`。岗位卡使用 `asa.saved-jobs`，最近一次比较快照使用 `asa.compare-snapshot`。刷新后回看这两类记录由前端直接读取本地数据。
+`POST /compare` 接收本人技能，以及两个岗位各自的名称和参评要求，按输入顺序返回规则匹配结果。前端在请求成功后关联 A/B 的 JD 原文、招聘来源、手工填写的学历、专业、毕业时间要求，以及所选档案的证据副本。用户点保存时，前端把这些内容与比较结果、部分覆盖和确认缺口一并存入快照。硬条件供人工核对，后端按参评技能计算匹配率。
 
-MySQL 的 `analysis_history` 保存手动分析与一键 JD 分析的记录，由 `GET /history` 查询。比较请求只返回计算结果，岗位卡和快照使用各自的浏览器本地 ID。操作步骤见 [前端 README](https://github.com/PurL0ve/ai_analyzer_frontend/blob/master/README.md)。
+岗位卡使用 `asa.saved-jobs`，多条比较快照使用 `asa.compare-snapshot`。两者目前按浏览器和网站来源写入 `localStorage`，由同一浏览器刷新回查。MySQL 的 `analysis_history` 保存手动分析与一键 JD 分析的记录，由 `GET /history` 查询。比较快照的服务端写入和查询仍待接入。操作步骤见 [前端 README](https://github.com/PurL0ve/ai_analyzer_frontend/blob/master/README.md)。
 
 ## JD技能提取与匹配
 
