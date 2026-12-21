@@ -1,17 +1,19 @@
 import analyzer
 
 from fastapi import FastAPI, Depends ,HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 
 from database import get_db
-from models import AnalysisHistory
+from models import AnalysisHistory,CompareSnapshot,SavedJob,ProfileVersion
 from schemas import HistoryResponse
 
 from sqlalchemy.exc import SQLAlchemyError
 from schemas import ResponseModel
 
 import jd_extractor
+
+from uuid import UUID
 
 
 app = FastAPI()
@@ -39,6 +41,28 @@ class PositionRequirements(BaseModel):
 class CompareRequest(BaseModel):
    user_skills: list[str]
    positions: list[PositionRequirements]
+
+class SaveCompareSnapshotRequest(BaseModel):
+   snapshot: dict
+
+class SaveJobRequest(BaseModel):
+   id: str
+   jd: str
+   position: str = Field(max_length = 100)
+   city: str = Field(default="",max_length = 100)
+   source: str
+   requiredSkills: str
+
+class ProfileEvidence(BaseModel):
+   summary: str
+   source: str
+
+class ProfileVersionRequest(BaseModel):
+   excerpt: str
+   item: str
+   source: str
+   skills: list[str]
+   evidence: dict[str, ProfileEvidence]
 
 
 # 分析JD请求模型
@@ -280,3 +304,185 @@ def compare_positions(
       message = "success",
       data = results
    )
+
+
+@app.post(
+   "/compare-snapshot"
+)
+def save_compare_snapshot(
+   request: SaveCompareSnapshotRequest,
+   db = Depends(get_db),
+   ):
+   snapshot_id = request.snapshot.get("id")
+   if snapshot_id is None:
+      raise HTTPException(
+         status_code = 422,
+         detail = "缺少快照 ID"
+      )
+
+   if not isinstance(snapshot_id, str):
+      raise HTTPException(
+         status_code = 422,
+         detail = "快照 ID 必须是字符串"
+      )
+
+   try:
+      standard_id = str(UUID(snapshot_id))
+   except ValueError:
+         raise HTTPException(
+            status_code = 422,
+            detail = "快照 ID 格式错误"
+         )
+   if standard_id != snapshot_id:
+      raise HTTPException(
+         status_code = 422,
+         detail = "快照 ID 必须使用带连字符的小写格式"
+      )
+
+   snapshot_record = CompareSnapshot(
+      snapshot_id = snapshot_id,
+      snapshot_json = request.snapshot
+   )
+
+   try:
+      db.add(snapshot_record)
+      db.commit()
+   except SQLAlchemyError:
+      db.rollback()
+      raise HTTPException(
+         status_code = 500,
+         detail = "数据库保存失败"
+      )
+   return {
+      "snapshot_id": snapshot_id
+   }
+
+@app.get(
+   "/compare-snapshot"
+)
+def list_compare_snapshots(
+   db = Depends(get_db),
+):
+   records = db.query(CompareSnapshot).all()
+
+   snapshots = []
+
+   for record in records:
+      snapshots.append(record.snapshot_json)
+
+   return {
+      "snapshots": snapshots
+   }
+
+
+@app.post(
+   "/saved-jobs",
+   response_model = ResponseModel
+)
+def save_job(
+   request: SaveJobRequest,
+   db = Depends(get_db),
+   ):
+   try:
+      standard_id = str(UUID(request.id))
+   except ValueError:
+      raise HTTPException(
+         status_code = 422,
+         detail = "岗位 ID 格式错误"
+      )
+   job_record = SavedJob(
+      job_id = standard_id,
+      jd = request.jd,
+      position = request.position,
+      city = request.city,
+      source = request.source,
+      required_skills = request.requiredSkills
+   )
+   try:
+      db.add(job_record)
+      db.commit()
+   except SQLAlchemyError:
+      db.rollback()
+      raise HTTPException(
+         status_code = 500,
+         detail = "数据库保存失败"
+      )
+   return ResponseModel(
+      code = 200,
+      message = "success",
+      data = {
+         "id": standard_id,
+      }
+   )
+
+@app.get(
+   "/saved-jobs"
+)
+def list_saved_jobs(
+   db = Depends(get_db),
+):
+   records = db.query(SavedJob).all()
+
+   jobs = []
+
+   for record in records:
+      jobs.append({
+         "id": record.job_id,
+         "jd": record.jd,
+         "position": record.position,
+         "city": record.city,
+         "source": record.source,
+         "requiredSkills": record.required_skills,
+      })
+   return {
+      "jobs": jobs
+   }
+@app.get(
+   "/profile-versions"
+)
+def list_profile_versions(
+   db = Depends(get_db),
+):
+   records = db.query(ProfileVersion).order_by(ProfileVersion.id.desc()).limit(2).all()
+
+   profiles = []
+
+   for record in records:
+      profiles.append({
+         "excerpt": record.excerpt,
+         "item": record.item,
+         "source": record.source,
+         "skills": record.skills,
+         "evidence": record.evidence,
+      })
+   return {
+      "current": profiles[0] if len(profiles) >= 1 else None,
+      "previous": profiles[1] if len(profiles) >= 2 else None,
+   }
+
+@app.post(
+   "/profile-versions",
+)
+def save_profile_version(
+   request: ProfileVersionRequest,
+   db = Depends(get_db),
+   ):
+   if (request.excerpt.strip() == ""):
+      raise HTTPException(
+         status_code = 400,
+         detail = "简历短摘不能为空"
+      )
+   record = ProfileVersion(**request.model_dump())
+
+   try:
+      db.add(record)
+      db.commit()
+   except SQLAlchemyError:
+      db.rollback()
+      raise HTTPException(
+         status_code = 500,
+         detail = "档案保存失败"
+      )
+   return {
+      "saved": True
+   }

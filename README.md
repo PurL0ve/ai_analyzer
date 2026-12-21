@@ -2,7 +2,7 @@
 
 ## 项目简介
 
-基于 Python 和 FastAPI 的技能匹配分析系统，配合 React 前端使用。用户可手动输入岗位要求，也可从 JD 提取技能后直接匹配，或先提取、人工确认和修正，再提交匹配。两种匹配入口共用分析历史表，历史记录保存用于匹配的技能及来源。页面使用本次提交的 JD 原文和原始提取技能供用户核对。同一份个人技能也可通过 `POST /compare` 比较两个岗位，结果随请求返回。岗位卡和比较快照由 React 前端保存到当前浏览器，分析历史由后端保存到 MySQL。
+基于 Python 和 FastAPI 的技能匹配分析系统，配合 React 前端使用。用户可手填岗位要求，也可从 JD 提取、核对并修正技能要求后再匹配。同一份个人技能可通过 `POST /compare` 比较两个岗位。分析历史、岗位卡、比较快照和已入档的个人档案版本均由后端保存到 MySQL。
 
 ## 技术栈
 Backend:
@@ -33,19 +33,16 @@ models.py
 schemas.py
 - 历史记录响应与统一响应模型；请求模型定义在main.py中
 
-sql/init.sql
-- 数据库初始化脚本
+sql/
+- 分析历史初始化脚本，以及岗位卡、比较快照、个人档案版本的独立建表脚本
 
 ### 辅助脚本与学习练习
 
 以下文件不参与正常网页请求链路，不因放在后端目录就成为业务入口：
 
-- `evaluate_jd_prompt.py`：离线提示词评估与技能差集对照工具。当前直接运行的入口使用已保存的列表，比较后写入、读回 `jd_comparison.json`；真实模型调用示例保持注释。文件中的 `evaluate_prompt` 只有被主动调用才请求模型；主入口保护避免导入时自动执行底部比较和文件读写。
-- `check_jd_failure.py`：使用临时替换和TestClient验证提取失败分支，不是后端启动入口。当前JD请求新增必填 `position`，旧验证脚本若仍缺该字段，需要先核对更新，不能直接沿用旧回执。
-- `practice_save_failure.py`：手动分析保存失败的模拟练习，不替代JD接口本轮保存失败的证据。
+- `evaluate_jd_prompt.py` 是独立提示词评估工具。直接运行会用内置样例生成并读回 `jd_comparison.json`。该文件是可再生输出。主动调用 `evaluate_prompt()` 时才请求模型。
 - `check_analyze_jd_empty.py`：用 TestClient、固定三组提取结果与内存 SQLite 检查 HTTP 状态、评分和历史增量。验收时如意外进入真实模型客户端会报错。
 - `test_db.py`：在进程内的 SQLite 内存库验证历史记录增改删，删除的是脚本自己创建的测试记录。
-- `practice_json_count.py`、`practice_transaction.py`、`practice_llm.py`：历史学习练习。事务练习使用内存SQLite；旧LLM练习含顶层真实请求，不运行或导入它来做普通检查。
 
 正常业务请求从 `main.py` 进入，调用 `analyzer.py`、`jd_extractor.py` 及数据库相关模块；不需要运行上述练习才能使用网页。
 
@@ -78,7 +75,16 @@ python -m venv .venv
 
 项目使用 MySQL。`database.py` 启动时先通过 `python-dotenv` 的 `load_dotenv()` 加载本地 `.env` 配置，再用 `os.getenv("DATABASE_URL")` 读取连接地址，不在源码中保存真实凭据。
 
-MySQL 服务、数据库及表需先准备好。`sql/init.sql` 用于首次初始化，其中数据库名为 `ai_analyzer_db`，表名为 `analysis_history`；已有数据库时，不要为日常启动重复执行初始化脚本。
+### 初始化或升级数据库
+
+首次安装时，在 MySQL 中按下列顺序执行四份脚本。
+
+1. [`sql/init.sql`](sql/init.sql) 创建 `ai_analyzer_db` 和 `analysis_history`。
+2. [`sql/create_saved_jobs.sql`](sql/create_saved_jobs.sql) 创建岗位卡表 `saved_jobs`。
+3. [`sql/create_compare_snapshots.sql`](sql/create_compare_snapshots.sql) 创建比较快照表 `compare_snapshots`。
+4. [`sql/create_profile_versions.sql`](sql/create_profile_versions.sql) 创建个人档案版本表 `profile_versions`。
+
+已有数据库时，先用 `SHOW TABLES FROM ai_analyzer_db` 核对现有表，只执行缺失的建表脚本。保留现有数据库与历史记录。启动 FastAPI 时需要四张表已准备好。
 
 当前建表定义包含 `source VARCHAR(20) NULL DEFAULT NULL`。升级旧数据库时，先查看 `SHOW COLUMNS FROM ai_analyzer_db.analysis_history;`；仅在确认缺少source列后，单独执行以下迁移，不要重复执行，也不要重新建表：
 
@@ -120,7 +126,7 @@ cd D:\ai_analyzer
 
 默认 API 地址是 `http://127.0.0.1:8000`。FastAPI 的 CORS 目前允许浏览器页面来源 `http://localhost:5173`。前端使用 `VITE_API_BASE_URL` 切换 API 端口时，若页面地址保持不变，CORS 来源也保持不变。
 
-看到 `Application startup complete` 仅说明后端启动完成。再通过前端点击“加载历史”，或访问 `http://127.0.0.1:8000/history`，确认实际数据库查询正常。
+启动后，访问 `GET /history`、`GET /saved-jobs`、`GET /compare-snapshot` 和 `GET /profile-versions`，确认四条查询均返回 HTTP 200。新库的列表为空，档案的 `current` 和 `previous` 均为 `null`。
 
 用户已反馈：在新终端清除临时 `DATABASE_URL` 后，通过本机 `.env` 启动并查询历史正常。此前缺少配置时的明确报错也有运行证据，但发生于尚未引入自动读取文件的阶段；不将其冒充为当前版本移除全部配置后的重新测试。这些记录不等于已经完成全新环境安装与数据库初始化的完整复现。
 
@@ -191,15 +197,22 @@ cd D:\ai_analyzer
 
 任选要求使用「或」连接。两侧有空格时支持中文或英文技能，英文技术名也可省略空格，例如 Python或Go、C#或.NET。逻辑或运算这类没有空格的中文技能名保留为一项。用户只有 Python 时，Python或Go 按完整要求记入 `matched`，且只计一条；`matched_options` 为 `{"python或go": ["python"]}`，供前端回查实际命中的证据。
 
-### 岗位卡、比较快照与服务端历史
+### 岗位卡、比较快照和个人档案版本
 
 `POST /compare` 接收本人技能，以及两个岗位各自的名称和参评要求，按输入顺序返回规则匹配结果。前端在请求成功后关联 A/B 的 JD 原文、招聘来源、手工填写的学历、专业、毕业时间要求，以及所选档案的证据副本。用户点保存时，前端把这些内容与比较结果、部分覆盖和确认缺口一并存入快照。硬条件供人工核对，后端按参评技能计算匹配率。
 
-岗位卡使用 `asa.saved-jobs`，多条比较快照使用 `asa.compare-snapshot`。两者目前按浏览器和网站来源写入 `localStorage`，由同一浏览器刷新回查。MySQL 的 `analysis_history` 保存手动分析与一键 JD 分析的记录，由 `GET /history` 查询。比较快照的服务端写入和查询仍待接入。操作步骤见 [前端 README](https://github.com/PurL0ve/ai_analyzer_frontend/blob/master/README.md)。
+| 数据 | MySQL 表 | 写入和回查 |
+| --- | --- | --- |
+| 岗位卡 | `saved_jobs` | `POST /saved-jobs` 接收 `id`、`jd`、`position`、`source`、`requiredSkills` 和可省略的 `city`。`GET /saved-jobs` 返回 `jobs` 列表。 |
+| 比较快照 | `compare_snapshots` | `POST /compare-snapshot` 接收 `{"snapshot": {...}}`，其中 `snapshot.id` 使用小写、带连字符的 UUID。`GET /compare-snapshot` 返回 `snapshots` 列表。 |
+| 个人档案版本 | `profile_versions` | `POST /profile-versions` 追加简历短摘、核对项、来源、技能与证据副本。`GET /profile-versions` 按版本编号倒序返回最新两份，分别为 `current` 和 `previous`。 |
+| 分析历史 | `analysis_history` | 手动分析和一键 JD 分析成功后写入，由 `GET /history` 查询。 |
+
+升级后，从仍存有旧数据的浏览器打开前端，页面会按 ID 补传服务端缺少的旧岗位卡和旧比较快照。档案页面优先读服务端版本。服务端还没有当前版本时，可以回读该浏览器的旧档案。旧档案版本目前保留在原浏览器。操作步骤见 [前端 README](https://github.com/PurL0ve/ai_analyzer_frontend/blob/master/README.md)。
 
 ## JD技能提取与匹配
 
-JD 接口通过 `jd_extractor.py` 的 `extract_jd_sections(jd)` 提取职责、必需技能和加分项。解析器校验三个字段均为字符串列表，各组允许为空。分析接口调用 `analyzer.analyze`，对清洗后的必需技能做规则匹配。原来的单组提取函数仍保留。
+JD 接口通过 `jd_extractor.py` 的 `extract_jd_sections(jd)` 提取职责、必需技能和加分项。解析器校验三个字段均为字符串列表，各组允许为空。分析接口调用 `analyzer.analyze`，对清洗后的必需技能做规则匹配。`POST /extract-jd` 从三段式提取结果返回必需技能。
 
 ### 模型配置
 
@@ -211,7 +224,7 @@ DEEPSEEK_API_KEY=<在本机填写有效密钥>
 
 上面仅为占位说明，不是有效密钥；不要将真实值写入README或提交Git。当前代码使用 `openai` Python SDK连接 `https://api.deepseek.com`，模型为 `deepseek-flash`，使用非思考模式。服务可用性与额度需在使用时确认。
 
-`jd_extractor.py` 在函数内初始化客户端，导入模块不会主动发送模型请求。当前 `__main__` 是本地JSON解析与规则匹配样例。旧 `practice_llm.py` 是历史练习，包含顶层真实请求，不作为日常启动入口，也不要为导入检查而运行或导入它。
+处理 JD 提取请求时，`extract_jd_sections()` 在函数内初始化客户端并请求 DeepSeek。
 
 ### 三段式 JD 解析与匹配
 
@@ -414,6 +427,11 @@ for preferred in ["Docker", "Linux"]:
 - 维护者修改任选项的分隔和候选清理，并在浏览器实测 `Python或Go`。请求技能仅为 Python，测试岗 A 返回 100%，实际命中候选为 `python`。AI 助手提供正则示例、分步讲解和静态核对。
 - AI 助手使用 FastAPI `TestClient` 复验比较接口，覆盖单空格、多空格、无空格、单侧空格、中文整项、零匹配和两候选命中仍按单项计分。固定模型响应验证 `/extract-jd` 的必需项输出、合法空列表、空白 JD 的 400 和提取失败的 502，三组预览仍返回三组。现有一键分析脚本用 SQLite 内存库复验 4 组，均通过。
 
+### 存储升级验证与贡献
+
+- 维护者新增岗位卡、比较快照和个人档案版本的建表脚本、ORM 模型与读写接口，并在前端接入保存和回查。在浏览器复查岗位卡回填，验证一条旧快照两次刷新后的服务端数量为 1，并在无旧快照缓存的窗口回开该记录。档案保存连点时发出一条 POST，返回 HTTP 200。
+- AI 助手核对三张新增表的本机 MySQL 结构，使用隔离 SQLite 验证三个接口保存和回查，再使用本机接口只读核对原岗位卡和比较快照以及档案版本顺序。档案实测保存后，当前版为测试档案3，上一版为测试档案2。
+
 ## 已知限制与待完善
 
 - JD 与手动分析共用历史表，旧记录保留未知来源。历史记录保存每次匹配使用的技能及来源。页面维护原始提取清单与增删对照，并在手动匹配结果卡中显示本次提交的岗位要求。历史表保存实际用于匹配的技能及分析来源。历史查询目前一次返回全部记录，顺序未指定。
@@ -422,4 +440,4 @@ for preferred in ["Docker", "Linux"]:
 - 提取内容是否忠于 JD 原文仍需用标注样本核对。当前提取路径对限流、上游 5xx 和空 `choices` 缺少专项处理与回归验收。
 - 离线评估保留小样本。维护者运行差集对照与 JSON 保存、读回；AI 助手讲解集合转换及差集并提供函数接口提示。提示词改进、整体效果、调用成本和准确率仍待更多证据。
 - 尚未完成全新环境安装、初始化和运行的完整复现，以及公开部署或多用户认证/数据隔离验收。
-- 个人技能、技能证据、个人档案、岗位卡和比较快照由前端保存在同一浏览器及网站来源。服务端个人档案及岗位数据持久化、RAG 和工具执行型 Agent 仍是后续功能。
+- 独立保存的技能清单与逐项技能证据保留在各自浏览器。确认入档时保存当时的技能与证据副本。RAG 和工具执行型 Agent 仍待接入。
