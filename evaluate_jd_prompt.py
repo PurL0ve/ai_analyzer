@@ -12,9 +12,13 @@ def evaluate_prompt(system_prompt,jd):
     print("JD不能为空")
     return None
   load_dotenv()
+  api_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
+  if not api_key:
+    print("未配置 DEEPSEEK_API_KEY，请检查本地密钥配置")
+    return None
 
   client = OpenAI(
-    api_key=os.getenv("DEEPSEEK_API_KEY"),
+    api_key=api_key,
     base_url="https://api.deepseek.com"
   )
   messages = [
