@@ -5,3 +5,4 @@ PyMySQL==1.2.3
 pydantic==2.14.0
 python-dotenv==1.2.4
 openai==3.35.1
+PyMuPDF==1.28.2

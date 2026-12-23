@@ -11,6 +11,7 @@ Backend:
 - SQLAlchemy 
 - MySQL 
 - Pydantic
+- PyMuPDF（提取 PDF 文本）
 - OpenAI兼容Python SDK与DeepSeek API
 
 ## 项目结构
@@ -211,6 +212,27 @@ cd D:\ai_analyzer
 | 分析历史 | `analysis_history` | 手动分析和一键 JD 分析成功后写入，由 `GET /history` 查询。 |
 
 升级后，从仍存有旧数据的浏览器打开前端，页面会按 ID 补传服务端缺少的旧岗位卡和旧比较快照。档案页面优先读服务端版本。服务端还没有当前版本时，可以回读该浏览器的旧档案。旧档案版本目前保留在原浏览器。操作步骤见 [前端 README](https://github.com/PurL0ve/ai_analyzer_frontend/blob/master/README.md)。
+
+### POST /rag/documents
+
+请求体是原始 PDF 字节，请求头为 `Content-Type: application/pdf`。适合导入正文可提取的 PDF。后端逐页提取文本，再按每 180 个字符切分，片段保留文档标识和从 1 开始的 PDF 原页码。
+
+| 响应字段 | 含义 |
+| --- | --- |
+| `byteCount`、`pageCount` | 请求体字节数、PDF 总页数 |
+| `doc_id` | 原件字节的 SHA-256（小写），与片段的 `docId` 相同 |
+| `chunks` | 片段列表，每项含 `docId`、`page`、`chunkNo`（文档内从 1 递增）、`text` |
+
+后端运行后，可上传本机正文可读的 PDF 检查返回值。请先替换下面的 PDF 路径。
+
+```powershell
+$pdf = 'C:\path\to\document.pdf'
+$result = Invoke-RestMethod -Uri 'http://127.0.0.1:8000/rag/documents' -Method Post -ContentType 'application/pdf' -InFile $pdf
+$result.pageCount
+$result.chunks.Count
+```
+
+PDF 解析触发 `FileDataError` 时，接口返回 HTTP 400 和 `detail`「无法解析 PDF，请上传可读取的 PDF 文件」。
 
 ## JD技能提取与匹配
 
@@ -439,6 +461,12 @@ for preferred in ["Docker", "Linux"]:
 - 本轮助手核对了比较快照的新可选字段及既有 `POST /compare-snapshot`、`GET /compare-snapshot` 封装。前端对来源、证据和部分覆盖说明的保存、回查步骤见 [前端 README](https://github.com/PurL0ve/ai_analyzer_frontend/blob/master/README.md#保存并回开岗位卡与比较快照)。
 - 助手运行 SQLite 内存库 CRUD 和四组现有 JD 分析用例，均通过。另用模拟 SDK 验证生产提取和离线评估两个入口，确认缺失或空白的 DeepSeek 密钥在创建客户端前被拦截，有显式配置时使用该配置。没有发起真实模型请求。当前工作区密钥校验代码的具体编写分工待核实。
 
+### 2026-12-23 PDF 导入验证与贡献
+
+- 维护者编写并联调了 PDF 导入接口和提取函数，亲自上传 ABB AN511 Rev A 中文手册。接口读取 1,206,982 字节，返回 24 页及 168 个片段。浏览器内核对片段 53、91 的出处，分别对应 PDF 第 4、9 页。
+- 维护者先提交不可解析样本，得到 HTTP 400 及中文提示，随后重新上传 ABB 手册，得到 HTTP 200、24 页和 168 个片段。
+- AI 助手讲解请求体、按页切片和异常处理，提供局部代码提示、验证命令并核对源码。上述接口请求和浏览器操作由维护者执行。
+
 ## 已知限制与待完善
 
 - JD 与手动分析共用历史表，旧记录保留未知来源。历史记录保存每次匹配使用的技能及来源。页面维护原始提取清单与增删对照，并在手动匹配结果卡中显示本次提交的岗位要求。历史表保存实际用于匹配的技能及分析来源。历史查询目前一次返回全部记录，顺序未指定。
@@ -447,4 +475,4 @@ for preferred in ["Docker", "Linux"]:
 - 提取内容是否忠于 JD 原文仍需用标注样本核对。当前提取路径对限流、上游 5xx 和空 `choices` 缺少专项处理与回归验收。
 - 离线评估保留小样本。维护者运行差集对照与 JSON 保存、读回；AI 助手讲解集合转换及差集并提供函数接口提示。提示词改进、整体效果、调用成本和准确率仍待更多证据。
 - 尚未完成全新环境安装、初始化和运行的完整复现，以及公开部署或多用户认证/数据隔离验收。
-- 独立保存的技能清单与逐项技能证据保留在各自浏览器。确认入档时保存当时的技能与证据副本。RAG 和工具执行型 Agent 仍待接入。
+- 独立保存的技能清单与逐项技能证据保留在各自浏览器。确认入档时保存当时的技能与证据副本。RAG 已接通 PDF 导入、文本分块和前端原页定位。文档持久化、检索、基于资料的问答及工具执行型 Agent 待接入。

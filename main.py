@@ -1,6 +1,6 @@
 import analyzer
 
-from fastapi import FastAPI, Depends ,HTTPException
+from fastapi import FastAPI, Depends ,HTTPException, Request
 from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -14,6 +14,10 @@ from schemas import ResponseModel
 import jd_extractor
 
 from uuid import UUID
+
+import pymupdf
+
+import hashlib
 
 
 app = FastAPI()
@@ -486,3 +490,43 @@ def save_profile_version(
    return {
       "saved": True
    }
+def read_pdf(file_bytes, doc_id):
+    with pymupdf.open(stream=file_bytes) as doc:
+        chunks = []
+
+        for page in doc:
+            text = page.get_text()
+            for start in range(0, len(text), 180):
+                chunk_text = text[start:start + 180]
+                chunk = {
+                    "docId": doc_id,
+                    "page": page.number + 1,
+                    "chunkNo": len(chunks) + 1,
+                    "text": chunk_text,
+                }
+                chunks.append(chunk)
+
+        return {
+            "pageCount": doc.page_count,
+            "chunks": chunks,
+        }
+
+
+@app.post("/rag/documents")
+async def readDocuments(request: Request):
+    pdf_bytes = await request.body()
+    doc_id = hashlib.sha256(pdf_bytes).hexdigest()
+    try:
+        result = read_pdf(pdf_bytes, doc_id)
+    except pymupdf.FileDataError:
+        raise HTTPException(
+           status_code = 400,
+           detail = "无法解析 PDF，请上传可读取的 PDF 文件"
+        )
+    byteCount = len(pdf_bytes)
+    return {
+        "byteCount": byteCount,
+        "pageCount": result["pageCount"],
+        "doc_id": doc_id,
+        "chunks": result["chunks"],
+    }
