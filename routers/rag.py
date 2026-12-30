@@ -64,20 +64,31 @@ def answer(request: RagAnswerRequest):
            detail = "请先上传 PDF 文件"
         )
     results = bm25_search(chunks, query)
-    answerPoints = rag_answer.generate_answer(query, results)
-    if answerPoints is None:
+    generated = rag_answer.generate_answer_result(query, results)
+    if generated is None:
         raise HTTPException(
            status_code = 502,
            detail = "无法生成答案"
         )
+    answerPoints = generated["answerPoints"]
+    missing = generated["missing"]
+
     semantic_result = rag_answer.verify_answer_semantics(answerPoints, query)
     if semantic_result is None:
         raise HTTPException(
            status_code = 502,
            detail = "无法验证答案"
         )
-    return {
+    response = {
       "results": results,
       "answerPoints": semantic_result["answerPoints"],
       "semanticChecks": semantic_result["semanticChecks"]
    }
+
+    if results and not response["answerPoints"]:
+        if missing:
+            response["refusal"] = f"当前资料不足，无法回答您的问题。需要补充：{missing}"
+        else:
+            response["refusal"] = "本次回答未通过原文校验，请补充能够直接支持问题的资料。"
+
+    return response

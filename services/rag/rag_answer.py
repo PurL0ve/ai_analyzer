@@ -10,13 +10,13 @@ from openai import (
 
 
 # SYSTEM_PROMPT：第一次模型请求使用的提示词，负责根据候选片段生成带引用的回答。
-SYSTEM_PROMPT = "通过用户提供的查询词和BM25检索出的候选片段,生成带有引用来源的回答,大模型只能根据BM25检索出的候选片段进行回答,每个回答要点要引用实际候选中的chunkNo,如果候选片段无法支持某个结论,应该省略该结论,如果所有结论都缺乏支持,则返回空的回答要点列表,返回合法JSON对象,answerPoints时对象列表类型,每个要点要包含text,chunkNos这些字段,字段类型分别为string,整数列表,JSON之外不能返回其他文字。回答要点应保留用户问题中的限定条件。技术术语、信号名称等必须有完整原文依据。遇到截断或不完整的片段时，应省略无法确认的结论。"
+SYSTEM_PROMPT = "通过用户提供的查询词和BM25检索出的候选片段,生成带有引用来源的回答,大模型只能根据BM25检索出的候选片段进行回答,每个回答要点要引用实际候选中的chunkNo,如果候选片段无法支持某个结论,应该省略该结论,如果所有结论都缺乏支持,则返回空的回答要点列表,返回合法JSON对象,answerPoints时对象列表类型,每个要点要包含text,chunkNos这些字段,字段类型分别为string,整数列表,JSON之外不能返回其他文字。回答要点应保留用户问题中的限定条件。技术术语、信号名称等必须有完整原文依据。遇到截断或不完整的片段时，应省略无法确认的结论。当所有候选片段都无法支持用户问题的回答要点时，answerPoints必须为空列表，并提供missing字段。missing必须为非空字符串，仅描述回答该问题所缺少的具体证据类别及必要条件。根据用户问题和当前候选片段判断缺失的证据，禁止输出笼统的拒答提示或猜测原文未提供的事实及数值。当answerPoints非空时，可以省略missing字段。"
 
 # SEMANTIC_CHECK_PROMPT：第二次模型请求使用的提示词，负责判断引用原文是否支持回答要点。
 SEMANTIC_CHECK_PROMPT = "任务目标:根据模型生成的回答要点及对应的引用原文,判断原文是否支持每个回答要点;执行规则:结合原始用户问题理解回答要点，仅以对应的引用原文作为事实判断依据,当原文支持全部结论时,判定为supported,当回答与原文明确矛盾时,判定为contradicted,当原文没有提及结论或只能支持部分结论时,判定为insufficient,模型要对每个要点都进行判定,不能遗漏;输出格式,返回一个合法的JSON对象,包含checks对象列表,pointNo整数,status三种约定状态之一,reason字符串,返回的pointNo必须与输入一致,每个编号只判断一次,JSON之外不得返回其他文字。结合原始用户问题的限定条件判断。原文重点介绍另一种方案，不代表当前回答与原文矛盾。引用内容中的技术标识不完整时，应判定为 insufficient。"
 
 # messages：发送给模型的消息列表，每条消息的 role 表示身份，content 表示消息文本。
-def request_answer(messages):
+def request_answer(messages): 
     if not messages:
           print("消息不能为空")
           return None
@@ -157,6 +157,23 @@ def validate_answer_points(data):
 
     return answerPoints
 
+def validate_missing(data, answer_points):
+    missing = data.get("missing")
+
+    if answer_points:
+        return ""
+
+    if not answer_points and isinstance(missing, str) and missing.strip() != "":
+        if missing.strip() in [
+            "当前资料不足，无法回答您的问题",
+            "当前资料不足，无法回答您的问题。",
+            "资料不足",
+            "缺少信息"
+        ]:
+            return None
+
+        return missing
+    return None
 # data：第二次模型请求返回的 JSON 解析结果。answer_count：原始回答要点的数量。
 def validate_semantic_checks(data, answer_count):
     # checks：语义校验模型返回的全部判定结果列表。
@@ -235,33 +252,52 @@ def resolve_answer_points(answer_points, chunks):
     
 # question：用户问题。chunks：检索候选列表。该函数串联回答生成、JSON 解析及引用关联。
 def generate_answer(question, chunks):
+    result = generate_answer_result(question, chunks)
+    if result is None:
+        return None
+    return result["answerPoints"]
+
+def generate_answer_result(question, chunks):
     if chunks == []:
-       return []
-    # messages：第一次模型调用所需的消息列表。
+        return {
+            "answerPoints": [],
+            "missing": ""
+        }
+    
     messages = build_answer_messages(question, chunks)
     if not messages:
         return None
-    # response：第一次模型调用的完整响应对象。
+    
     response = request_answer(messages)
     if not response:
         return None
-
+    
     if not response.choices:
         return None
     
-    # content：第一份完整模型回答的 JSON 文本。data：该文本解析后的字典。
     content = response.choices[0].message.content
+    if not content:
+        return None
+    
     data = parse_answer_content(content)
     if not data:
         return None
-    # answerPoints：结构校验后的回答要点列表，随后会关联完整的 sources。
+
     answerPoints = validate_answer_points(data)
     if answerPoints is None:
         return None
+    missing = validate_missing(data, answerPoints)
+    if missing is None:
+        return None
+
     answerPoints = resolve_answer_points(answerPoints, chunks)
     if answerPoints is None:
         return None
-    return answerPoints
+
+    return {
+        "answerPoints": answerPoints,
+        "missing": missing
+    }
 
 # answer_points：原始回答及来源；checks：已经校验通过的语义判定结果列表。
 def apply_semantic_checks(answer_points, checks):
